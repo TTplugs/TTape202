@@ -89,7 +89,7 @@ static const ParamDef kParamDefs[kParamCount] = {
     {0.0f, 0.0f, 1.0f},      // tape_age
     {0.0f, 0.0f, 1.0f},      // time_mode
     {0.0f, 0.0f, 4.0f},      // reverb_type
-    {0.0f, 0.0f, 1.0f},      // direct_mode
+    {0.0f, 0.0f, 2.0f},      // direct_mode
     {1.0f, 0.0f, 1.0f},      // carryover
     {0.0f, 0.0f, 1.0f},      // kill_dry
     {0.0f, 0.0f, 1.0f},      // input_mode
@@ -149,6 +149,14 @@ struct Plugin {
   const float* controls[kParamCount];
   float smooth[kParamCount];
 
+  // Absolute tape travel in units of the H1 spacing, shared by both channels.
+  double* travel;
+  double distance;
+  double speed;
+  uint32_t history;
+  uint32_t head_age[4];
+  int last_mode;
+  float record_l, record_r;
   float* delay_l;
   float* delay_r;
   uint32_t delay_size;
@@ -295,6 +303,34 @@ static float read_delay(const float* buf, uint32_t size, uint32_t wpos, float de
   return finite_or(s0 + (s1 - s0) * frac, 0.0f);
 }
 
+// Find the two recorded samples straddling a fixed playback head.
+static void read_head(Plugin* p, int h, double spacing, float* l, float* r) {
+  const uint32_t n = p->delay_size;
+  const auto index = [&](uint32_t age) {
+    return p->write_pos >= age ? p->write_pos - age : p->write_pos + n - age;
+  };
+  const double at = p->distance - spacing;
+  if (p->history < 2 || at < p->travel[index(p->history)] - 1e-8) return;
+  uint32_t a = p->head_age[h];
+  // At steady speed the age is constant. On a speed change use a bounded search.
+  if (!a || a >= p->history || p->travel[index(a)] < at ||
+      p->travel[index(a+1)] > at) {
+    uint32_t lo = 1, hi = p->history;
+    while (hi - lo > 1) {
+      const uint32_t mid = (lo + hi) / 2;
+      if (p->travel[index(mid)] >= at) lo = mid;
+      else hi = mid;
+    }
+    a = lo;
+  }
+  p->head_age[h] = a;
+  const uint32_t i = index(a+1), j = index(a);
+  const float f = clamp(static_cast<float>((at - p->travel[i]) /
+                          (p->travel[j] - p->travel[i])), 0.f, 1.f);
+  *l += p->delay_l[i] + (p->delay_l[j] - p->delay_l[i]) * f;
+  *r += p->delay_r[i] + (p->delay_r[j] - p->delay_r[i]) * f;
+}
+
 static float eq_repeats(Plugin* p, float x, float bass, float treble, bool left) {
   x = finite_or(x, 0.0f);
   bass = clamp(bass, -1.0f, 1.0f);
@@ -335,9 +371,9 @@ static float one_pole_alpha_hz(float fc, float sr) {
   return clamp(1.0f - finite_or(expf(-2.0f * kPi * fc / sr), 0.0f), 0.00001f, 0.99f);
 }
 
-static float comb_tick(float* buf, uint32_t size, uint32_t* pos, float* lp_state, float input, float fb, float damp_a) {
+static float comb_tick(float* buf, uint32_t size, uint32_t* pos, float* lp_state, float input, float fb, float damp_a, uint32_t valid) {
   const uint32_t idx = *pos;
-  const float y = buf[idx];
+  const float y = valid >= size ? buf[idx] : 0.0f;
   *lp_state += (y - *lp_state) * damp_a;
   const float w = clamp(input + (*lp_state) * fb, -4.0f, 4.0f);
   buf[idx] = zap(w);
@@ -345,9 +381,9 @@ static float comb_tick(float* buf, uint32_t size, uint32_t* pos, float* lp_state
   return y;
 }
 
-static float allpass_tick(float* buf, uint32_t size, uint32_t* pos, float input, float g) {
+static float allpass_tick(float* buf, uint32_t size, uint32_t* pos, float input, float g, uint32_t valid) {
   const uint32_t idx = *pos;
-  const float z = buf[idx];
+  const float z = valid >= size ? buf[idx] : 0.0f;
   const float y = z - g * input;
   buf[idx] = zap(clamp(input + g * y, -4.0f, 4.0f));
   *pos = (idx + 1u < size) ? idx + 1u : 0u;
@@ -356,7 +392,7 @@ static float allpass_tick(float* buf, uint32_t size, uint32_t* pos, float input,
 
 static float process_reverb(Plugin* p, float x, int type, float amount, bool left) {
   amount = clamp(amount, 0.0f, 1.0f);
-  if (amount <= 0.00001f) return 0.0f;
+  // Keep the delay lines advancing even with the reverb return muted.
 
   type = type < 0 ? 0 : (type > 4 ? 4 : type);
   x = finite_or(x, 0.0f);
@@ -384,14 +420,14 @@ static float process_reverb(Plugin* p, float x, int type, float amount, bool lef
   float* c4_lp = left ? &p->rev_c4_lp_l : &p->rev_c4_lp_r;
   float* tone = left ? &p->rev_tone_l : &p->rev_tone_r;
 
-  float c1 = comb_tick(c1_buf, kRevComb1Size, c1_pos, c1_lp, input, room * 0.996f, damp_a);
-  float c2 = comb_tick(c2_buf, kRevComb2Size, c2_pos, c2_lp, input, room * 0.973f, damp_a);
-  float c3 = comb_tick(c3_buf, kRevComb3Size, c3_pos, c3_lp, input, room * 0.951f, damp_a);
-  float c4 = comb_tick(c4_buf, kRevComb4Size, c4_pos, c4_lp, input, room * 0.929f, damp_a);
+  float c1 = comb_tick(c1_buf, kRevComb1Size, c1_pos, c1_lp, input, room * 0.996f, damp_a, p->history);
+  float c2 = comb_tick(c2_buf, kRevComb2Size, c2_pos, c2_lp, input, room * 0.973f, damp_a, p->history);
+  float c3 = comb_tick(c3_buf, kRevComb3Size, c3_pos, c3_lp, input, room * 0.951f, damp_a, p->history);
+  float c4 = comb_tick(c4_buf, kRevComb4Size, c4_pos, c4_lp, input, room * 0.929f, damp_a, p->history);
 
   float y = (c1 + c2 + c3 + c4) * 0.25f;
-  y = allpass_tick(ap1_buf, kRevAP1Size, ap1_pos, y, kRevAP1Gain[type]);
-  y = allpass_tick(ap2_buf, kRevAP2Size, ap2_pos, y, kRevAP2Gain[type]);
+  y = allpass_tick(ap1_buf, kRevAP1Size, ap1_pos, y, kRevAP1Gain[type], p->history);
+  y = allpass_tick(ap2_buf, kRevAP2Size, ap2_pos, y, kRevAP2Gain[type], p->history);
 
   const float tone_a = one_pole_alpha_hz(kRevDampFc[type] * 0.75f, sample_rate(p));
   *tone += (y - *tone) * tone_a;
@@ -412,6 +448,11 @@ static void init_plugin(Plugin* p, float sr) {
 
 static void reset_dsp_state(Plugin* p) {
   if (!p) return;
+  p->distance = p->speed = 0.0;
+  p->history = 0;
+  p->last_mode = 0;
+  p->record_l = p->record_r = 0.0f;
+  memset(p->head_age, 0, sizeof p->head_age);
   p->write_pos = 0u;
   p->echo_lp_l = 0.0f;
   p->echo_lp_r = 0.0f;
@@ -473,7 +514,9 @@ static LV2_Handle instantiate(const LV2_Descriptor*, double rate, const char*, c
   p->delay_size = (size < 1024u) ? 1024u : size;
   p->delay_l = static_cast<float*>(calloc(p->delay_size, sizeof(float)));
   p->delay_r = static_cast<float*>(calloc(p->delay_size, sizeof(float)));
-  if (!p->delay_l || !p->delay_r) {
+  p->travel = static_cast<double*>(calloc(p->delay_size, sizeof(double)));
+  if (!p->delay_l || !p->delay_r || !p->travel) {
+    free(p->travel);
     free(p->delay_l);
     free(p->delay_r);
     free(p);
@@ -593,21 +636,20 @@ static void run(LV2_Handle instance, uint32_t nframes) {
   const float sr = sample_rate(p);
   const float smooth_step = 1.0f - time_coef_ms(p, 9.0f);
 
-  for (uint32_t i = 0; i < nframes; ++i) {
-    for (uint32_t k = 0; k < kParamCount; ++k) {
+  float targets[kParamCount];
+  for (uint32_t k = 0; k < kParamCount; ++k) {
       const ParamDef* def = &kParamDefs[k];
       float target = p->controls[k] ? *p->controls[k] : def->def;
       target = clamp(target, def->min, def->max);
 
-      if (kDiscreteParam[k]) {
-        p->smooth[k] = clamp(static_cast<float>(nearest_int(target)), def->min, def->max);
-      } else {
-        target = quantize_2(target);
-        p->smooth[k] += (target - p->smooth[k]) * smooth_step;
-        p->smooth[k] = zap(clamp(p->smooth[k], def->min, def->max));
-      }
+      targets[k] = kDiscreteParam[k] ? static_cast<float>(nearest_int(target)) : quantize_2(target);
+  }
+  for (uint32_t i = 0; i < nframes; ++i) {
+    for (uint32_t k = 0; k < kParamCount; ++k) {
+      if (!p->last_mode || kDiscreteParam[k] || k == P_REPEAT_RATE || k == P_SYNC_BPM)
+        p->smooth[k] = targets[k];
+      else p->smooth[k] += (targets[k] - p->smooth[k]) * smooth_step;
     }
-
     const int mode = nearest_int(p->smooth[P_MODE_SELECTOR]);
     float repeat_rate = clamp(p->smooth[P_REPEAT_RATE], 0.0f, 1.0f);
     float feedback = clamp(p->smooth[P_INTENSITY], 0.0f, 1.0f);
@@ -634,6 +676,16 @@ static void run(LV2_Handle instance, uint32_t nframes) {
     const bool repeat_sync = control_switch(p->smooth[P_REPEAT_SYNC]) != 0;
     const float sync_bpm = clamp(p->smooth[P_SYNC_BPM], 40.0f, 300.0f);
     const bool wow_flutter_global = control_switch(p->smooth[P_WOW_FLUTTER_GLOBAL]) != 0;
+
+    if (p->last_mode && mode != p->last_mode && !carryover) {
+      // LV2 exposes the mode selector, but not a host bypass/preset notification.
+      p->history = 0;
+      p->record_l = p->record_r = p->echo_lp_l = p->echo_lp_r = 0.0f;
+      p->rev_c1_lp_l = p->rev_c2_lp_l = p->rev_c3_lp_l = p->rev_c4_lp_l = 0.0f;
+      p->rev_c1_lp_r = p->rev_c2_lp_r = p->rev_c3_lp_r = p->rev_c4_lp_r = 0.0f;
+      p->rev_tone_l = p->rev_tone_r = 0.0f;
+    }
+    p->last_mode = mode;
 
     // At max INTENSITY, the unit should enter unstable/self-oscillation territory.
     feedback = clamp(feedback * feedback * 1.08f + feedback * 0.14f, 0.0f, 1.24f);
@@ -706,11 +758,11 @@ static void run(LV2_Handle instance, uint32_t nframes) {
       if (div_index < 0) div_index = 0;
       if (div_index >= kSyncDivisionCount) div_index = kSyncDivisionCount - 1;
       const float beat_mul = kSyncDivisionsBeats[div_index];
-      base_time = quarter * beat_mul * tap_ref * note_mul;
+      base_time = quarter * beat_mul * note_mul / tap_ref;
     } else {
       // Clockwise REPEAT RATE => faster tape => shorter echo spacing.
       const float head1_time = max_base * finite_or(powf(min_base / max_base, repeat_rate), 1.0f);
-      base_time = head1_time * tap_ref * note_mul;
+      base_time = head1_time;
     }
     base_time = clamp(base_time, min_base, max_base);
 
@@ -719,7 +771,14 @@ static void run(LV2_Handle instance, uint32_t nframes) {
     float wow = sinf(kTwoPi * p->wow_phase) * (0.0014f + wow_amt * 0.0090f);
     wow += sinf(kTwoPi * p->flutter_phase) * (0.0004f + wow_amt * 0.0020f);
     if (tape_aged) wow *= 1.75f;
-    const float wow_for_echo = wow_flutter_global ? 0.0f : wow;
+    wow *= wow_amt;
+    // Smooth capstan speed, never jump a read pointer when the clock changes.
+    // The slowest H4 travel stays inside 8.2 s, including aged tape modulation.
+    const double velocity = (1.0 + (wow_flutter_global ? 0.0 : wow)) /
+                            (static_cast<double>(base_time) * sr);
+    if (!p->speed) p->speed = velocity;
+    else p->speed += (velocity - p->speed) * smooth_step;
+    p->travel[p->write_pos] = p->distance;
 
     float in_l = finite_or(p->in_l[i], 0.0f);
     float in_r = finite_or(p->in_r[i], 0.0f);
@@ -731,7 +790,7 @@ static void run(LV2_Handle instance, uint32_t nframes) {
     const uint32_t wow_pos = p->wow_global_pos;
     p->wow_global_l[wow_pos] = in_l;
     p->wow_global_r[wow_pos] = in_r;
-    if (wow_flutter_global) {
+    if (wow_flutter_global && wow_amt > 0.0f) {
       const float center = 96.0f;
       const float mod_samp = wow * sr * 0.85f;
       const float d_l = clamp(center + mod_samp, 1.0f, static_cast<float>(kGlobalWowSize - 2u));
@@ -754,11 +813,7 @@ static void run(LV2_Handle instance, uint32_t nframes) {
     float tap_count = 0.0f;
     for (int h = 0; h < 4; ++h) {
       if (!(mask & (1u << h))) continue;
-      float d = base_time * factors[h] * sr;
-      d += wow_for_echo * sr * (0.5f + 0.25f * static_cast<float>(h));
-      d = clamp(d, 1.0f, static_cast<float>(p->delay_size - 2u));
-      taps_l += read_delay(p->delay_l, p->delay_size, p->write_pos, d);
-      taps_r += read_delay(p->delay_r, p->delay_size, p->write_pos, d);
+      read_head(p, h, factors[h], &taps_l, &taps_r);
       tap_count += 1.0f;
     }
     if (tap_count > 0.0f) {
@@ -769,9 +824,7 @@ static void run(LV2_Handle instance, uint32_t nframes) {
 
     taps_l = eq_repeats(p, taps_l, bass, treble, true);
     taps_r = eq_repeats(p, taps_r, bass, treble, false);
-    taps_l = preamp_color(p, taps_l, sat, tape_aged, true);
-    taps_r = preamp_color(p, taps_r, sat, tape_aged, false);
-
+    // Record coloration is applied once per pass through the tape loop.
     const float width = clamp(p->smooth[P_STEREO_WIDTH], 0.0f, 1.0f);
     const float mid = (taps_l + taps_r) * 0.5f;
     const float side = (taps_l - taps_r) * (0.25f + width * 0.75f);
@@ -781,16 +834,18 @@ static void run(LV2_Handle instance, uint32_t nframes) {
     const float rv_l = process_reverb(p, wet_l, reverb_type, reverb_vol, true);
     const float rv_r = process_reverb(p, wet_r, reverb_type, reverb_vol, false);
 
-    float write_l = in_l + wet_l * feedback + frand(p) * (tape_aged ? 0.0007f : 0.0002f);
-    float write_r = in_r + wet_r * feedback + frand(p) * (tape_aged ? 0.0007f : 0.0002f);
-    write_l = clamp(write_l, -2.5f, 2.5f);
-    write_r = clamp(write_r, -2.5f, 2.5f);
-
-    const float input_energy = fabsf(in_l) + fabsf(in_r);
-    const float decay = carryover ? 1.0f : (input_energy > 0.00004f ? 1.0f : 0.92f);
-    p->delay_l[p->write_pos] = zap(write_l * decay);
-    p->delay_r[p->write_pos] = zap(write_r * decay);
-
+    const float cutoff = tape_aged ? 3300.f : 6500.f;
+    const float alpha = one_pole_alpha_hz(cutoff, sr);
+    const float hiss = tape_aged ? 0.0007f : 0.0002f;
+    const auto record = [&](float input, float* memory) {
+      *memory = zap(*memory + alpha * (input - *memory));
+      const float drive = 1.f + sat * (tape_aged ? 6.f : 4.f);
+      return zap(soft_clip(*memory * drive) / (1.f + sat * 0.55f) + frand(p) * hiss);
+    };
+    p->delay_l[p->write_pos] = record(in_l + wet_l * feedback, &p->record_l);
+    p->delay_r[p->write_pos] = record(in_r + wet_r * feedback, &p->record_r);
+    p->distance += p->speed;
+    if (p->history < p->delay_size - 1u) ++p->history;
     p->write_pos = (p->write_pos + 1u < p->delay_size) ? p->write_pos + 1u : 0u;
 
     const float wet_bus_l = wet_l * echo_vol + rv_l;
@@ -818,6 +873,7 @@ static void cleanup(LV2_Handle instance) {
   if (!p) return;
   free(p->delay_l);
   free(p->delay_r);
+  free(p->travel);
   free(p);
 }
 

@@ -1,119 +1,24 @@
-> **WIP:** TTape202 is an early S2400-focused LV2 stereo tape-echo effect prototype.
+# TTape202 · LV2 para S2400
 
-# TTape202 for S2400
+Eco de cuatro cabezales con divisiones de tempo, cambios de velocidad y control de las colas al cambiar de modo.
 
-TTape202 is an original delay/reverb effect inspired by Space Echo workflows (multi-head tape delay, wow/flutter motion, feedback character, and reverb blend).  
-It is not a firmware clone and does not use proprietary presets, branding, or panel graphics from commercial products.
+[Panel y prueba de escucha](docs/TTape202.md) · [Mediciones R1](docs/TTape202-resultados.txt)
 
-## Scope
+> Los tiempos y el carácter de algunos ecos han cambiado. Comprueba el ritmo de las repeticiones en una copia del proyecto.
 
-- LV2 effect plugin (`lv2:DelayPlugin`)
-- Stereo audio input and stereo audio output
-- No GUI
-- ARM64-first target for S2400 workflows
-- 26 control ports (`index 4..29`)
-- Internal parameter quantization to `0.01` for smoother editing behavior
+## Compilación e instalación
 
-## Build on Ubuntu ARM64
+En Linux ARM64 con GNU Make, GCC, G++, pkg-config y las cabeceras de desarrollo LV2, ejecuta desde una copia limpia del repositorio
 
-```bash
-cd ~/TTape202
-make clean
-make
-make check
+```sh
+make -j1 all
 ```
 
-Bundle:
+Las carpetas `.lv2` se encuentran en la raíz del proyecto. Copia al directorio de plugins de la tarjeta la carpeta de cada plugin que quieras probar con su biblioteca `.so`, `manifest.ttl` y el otro archivo `.ttl`. Guarda la versión anterior fuera de la ruta de búsqueda para evitar duplicar la URI. Vuelve a escanear los plugins y empieza con el volumen bajo.
 
-```text
-TTape202.lv2
-```
+## Comprobaciones
 
-Expected checks:
-
-```bash
-file TTape202.lv2/TTape202.so
-readelf -d TTape202.lv2/TTape202.so | grep NEEDED
-strings -a TTape202.lv2/TTape202.so | grep -E 'GLIBC_|GLIBCXX_|GCC_' | sort -V | uniq
-nm -D TTape202.lv2/TTape202.so | grep lv2_descriptor
-```
-
-Optional validators (if installed):
-
-```bash
-lv2_validate TTape202.lv2/manifest.ttl TTape202.lv2/TTape202.ttl
-LV2_PATH=. lv2lint -Mpack urn:asier:lv2:ttape202
-```
-
-## Copy to Plugin Folder
-
-```bash
-ssh root@[IP] 'rm -rf "/mnt/user/Musica/Desarrollo LV2/TTape202.lv2"'
-scp -r TTape202.lv2 root@[IP]:'/mnt/user/Musica/Desarrollo LV2/'
-```
-
-## Port Order
-
-- `0` `in_l`
-- `1` `in_r`
-- `2` `out_l`
-- `3` `out_r`
-- `4` `mode_selector`
-- `5` `repeat_rate`
-- `6` `intensity`
-- `7` `echo_vol`
-- `8` `reverb_vol`
-- `9` `saturation`
-- `10` `wow_flutter`
-- `11` `bass`
-- `12` `treble`
-- `13` `tape_age`
-- `14` `time_mode`
-- `15` `reverb_type`
-- `16` `direct_mode`
-- `17` `carryover`
-- `18` `kill_dry`
-- `19` `input_mode`
-- `20` `warp`
-- `21` `twist`
-- `22` `twist_type`
-- `23` `output_db`
-- `24` `stereo_width`
-- `25` `dry_wet`
-- `26` `tap_setting`
-- `27` `repeat_sync`
-- `28` `sync_bpm`
-- `29` `wow_flutter_global`
-
-## Multi-Head Modes
-
-Mode mapping follows the RE-202 reference table (heads 1..4):
-
-- `1`: `H1`
-- `2`: `H2`
-- `3`: `H3`
-- `4`: `H1+H2`
-- `5`: `H2+H3`
-- `6`: `H1+H3`
-- `7`: `H1+H2+H3`
-- `8`: `H1+H4`
-- `9`: `H3+H4`
-- `10`: `H1+H3+H4`
-- `11`: `H1+H2+H4`
-- `12`: `H1+H2+H3+H4` (dense spacing variant)
-
-## Hidden-Setting Mapping
-
-- `time_mode`: Normal (tap head-1 max 1 s) / Long (tap head-1 max 2 s)
-- `tap_setting`: H1/SHORT/LONG as tap reference with quarter or dotted eighth
-- `repeat_sync`: OFF = repeat rate continuo, ON = repeat rate cuantizado a divisiones musicales
-- `sync_bpm`: BPM usado por el modo sync cuando `repeat_sync=1`
-- `wow_flutter_global`: OFF = wow/flutter solo en ecos, ON = wow/flutter en toda la señal interna
-- `reverb_type`: Spring / Hall / Plate / Room / Ambience
-- `direct_mode`: Analog Bypass / RE-201 Simulation / RE-201 Simulation (SAT always style)
-- `carryover`: preserves or mutes tails when effect state changes
-- `kill_dry`: direct output on/off equivalent
-- `warp`, `twist`: performance-style stress controls
+Los binarios ARM64 de R1 se probaron en QEMU a 44,1 y 48 kHz. Las guías recogen los ajustes de escucha y las mediciones. Queda por comprobar el panel, el sonido y el consumo de CPU en la S2400 física.
 
 ## Quick Presets
 
@@ -200,3 +105,5 @@ Mode mapping follows the RE-202 reference table (heads 1..4):
 - `tap_setting`: `5`
 - `repeat_sync`: `0`
 - `sync_bpm`: `120.00`
+
+[README de la versión anterior](https://github.com/TTplugs/TTape202/blob/27286610c52db0c4a108e3f8c1728dc90a017dcc/README.md)
