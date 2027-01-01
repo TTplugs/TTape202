@@ -1,24 +1,24 @@
-# TTape202 · LV2 para S2400
+# TTape202 · LV2 for S2400
 
-Eco de cuatro cabezales con divisiones de tempo, cambios de velocidad y control de las colas al cambiar de modo.
+Four-head tape echo with tempo divisions, variable speed and control over echo tails when switching modes.
 
-[Panel y prueba de escucha](docs/TTape202.md) · [Mediciones R1](docs/TTape202-resultados.txt)
+[Panel and listening guide](docs/TTape202.md) · [R1 measurements](docs/TTape202-resultados.txt)
 
-> Los tiempos y el carácter de algunos ecos han cambiado. Comprueba el ritmo de las repeticiones en una copia del proyecto.
+> Some echo times and timbres have changed. Check the timing of the repeats on a copy of your project.
 
-## Compilación e instalación
+## Build and install
 
-En Linux ARM64 con GNU Make, GCC, G++, pkg-config y las cabeceras de desarrollo LV2, ejecuta desde una copia limpia del repositorio
+On ARM64 Linux, install GNU Make, GCC, G++, pkg-config and the LV2 development headers. Run the following command from a clean checkout.
 
 ```sh
 make -j1 all
 ```
 
-Las carpetas `.lv2` se encuentran en la raíz del proyecto. Copia al directorio de plugins de la tarjeta la carpeta de cada plugin que quieras probar con su biblioteca `.so`, `manifest.ttl` y el otro archivo `.ttl`. Guarda la versión anterior fuera de la ruta de búsqueda para evitar duplicar la URI. Vuelve a escanear los plugins y empieza con el volumen bajo.
+The `.lv2` folders are in the project root. Copy each complete plugin folder to the card’s plugin directory, including the `.so` library, `manifest.ttl` and the other `.ttl` file. Move previous versions outside the scan path to avoid duplicate URIs. Rescan the plugins and start at low volume.
 
-## Comprobaciones
+## Verification
 
-Los binarios ARM64 de R1 se probaron en QEMU a 44,1 y 48 kHz. Las guías recogen los ajustes de escucha y las mediciones. Queda por comprobar el panel, el sonido y el consumo de CPU en la S2400 física.
+The R1 ARM64 builds were tested under QEMU at 44.1 and 48 kHz. See the listening guides for settings and measurements. The panel, sound and CPU load still need checking on a physical S2400.
 
 ## Quick Presets
 
@@ -106,4 +106,4 @@ Los binarios ARM64 de R1 se probaron en QEMU a 44,1 y 48 kHz. Las guías recogen
 - `repeat_sync`: `0`
 - `sync_bpm`: `120.00`
 
-[README de la versión anterior](https://github.com/TTplugs/TTape202/blob/27286610c52db0c4a108e3f8c1728dc90a017dcc/README.md)
+[Previous README](https://github.com/TTplugs/TTape202/blob/27286610c52db0c4a108e3f8c1728dc90a017dcc/README.md)
