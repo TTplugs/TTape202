@@ -1,20 +1,20 @@
-# TTape202 · R1 para S2400
+# TTape202 · R1 for S2400
 
-Eco de cuatro cabezales con divisiones de tempo, cambios de velocidad y control de las colas al cambiar de modo.
+Four-head tape echo with tempo divisions, variable speed and control over tails when switching modes.
 
-[Compilación e instalación](../README.md) · [Mediciones R1](TTape202-resultados.txt)
+[Build and installation](../README.md) · [Measurements R1](TTape202-resultados.txt)
 
-## Qué probar
+## Listening test
 
-1. **Pulso.** Usa un golpe corto. Selecciona Mode 2, Repeat 0,77, Sync activado, BPM 120, Echo 1, Mix 1 y DryOff activado. Pon Feedbk, Reverb, Sat y WowFl a cero. Con Tap en H1 Quarter el eco debe llegar a 250 ms. Con Short Quarter y Long Quarter debe llegar a 125 ms. Con Short Dotted8 debe llegar a 93,75 ms. El valor de BPM es manual.
-2. **Velocidad.** Desactiva Sync y mueve Repeat con una cola audible. Tap deja de modificar el tiempo manual. Los cuatro cabezales comparten una cinta cuya velocidad cambia progresivamente. Los límites de la primera cabeza son 35 ms y 1 s en Normal o 2 s en Long. Las figuras fuera de rango se recortan en esa primera cabeza. El modo 12 conserva sus separaciones especiales sin calibración física.
-3. **Colas.** Con Feedbk moderado, alterna Mode 2 y 4 entre golpes. Carry activado conserva el material registrado y la reverberación. Apagado invalida las colas al cambiar de modo. El anfitrión no comunica por estos puertos el bypass externo ni el cambio de preset. El silencio de entrada ya no borra colas.
-4. **Directa.** Desactiva DryOff, pon Mix a cero y Sat a 0,6. Compara los tres ajustes de Direct. El filtro del previo directo ya no comparte estado con la cinta. La entrada a cinta se filtra y satura en cada pasada. Sigue habiendo una etapa de salida común.
-5. **Movimiento.** Prueba WowFl a cero y después súbelo con WFGlob apagado y encendido. Con WowFl a cero se elimina la oscilación residual. Prueba Warp y Twist primero con retorno y volumen bajos.
+1. **Timing.** Use a short hit. Set Mode 2, Repeat 0.77, Sync on, BPM 120, Echo 1, Mix 1 and DryOff on. Zero Feedbk, Reverb, Sat and WowFl. With Tap at H1 Quarter expect 250 ms, with Short Quarter and Long Quarter 125 ms and with Short Dotted8 93.75 ms. BPM is manual.
+2. **Speed.** Disable Sync and move Repeat during an audible tail. Tap no longer affects manual timing. Four heads share one tape with smoothly changing speed. The first head ranges from 35 ms to 1 s in Normal or 2 s in Long. Out-of-range divisions clip at that head. Mode 12 retains its special spacing without hardware calibration.
+3. **Tails.** With moderate Feedbk, switch between modes 2 and 4 between hits. Carry on retains recorded audio and reverb. Off clears tails on mode changes. These ports do not report external bypass or preset changes. Silent input no longer clears tails.
+4. **Direct signal.** Disable DryOff, set Mix to zero and Sat to 0.6. Compare the three Direct settings. The direct preamp filter now has independent state. Tape input is filtered and saturated on each pass. Both paths share the output stage.
+5. **Movement.** Start at zero WowFl, then raise it with WFGlob off and on. Zero removes residual wobble. Start Warp and Twist with low feedback and volume.
 
-## Distribución prevista
+## Expected panel layout
 
-| Página | 1 | 2 | 3 | 4 |
+| Page | 1 | 2 | 3 | 4 |
 |---|---|---|---|---|
 | 1 | Mode | Repeat | Feedbk | Echo |
 | 2 | Reverb | Sat | WowFl | Bass |
@@ -24,10 +24,10 @@ Eco de cuatro cabezales con divisiones de tempo, cambios de velocidad y control 
 | 6 | Width | Mix | Tap | Sync |
 | 7 | BPM | WFGlob | — | — |
 
-## Verificación
+## Verification
 
-Dos compilaciones idénticas con Arm GNU 13.3, C++17 y ARMv8-A. Carga, audio y controles comprobados en Linux ARM64 bajo QEMU a 44,1 y 48 kHz. A 48 kHz se verificaron los doce modos, los seis ajustes de Tap en modo 2, Carry, Direct y el tiempo manual. H4 devolvió el impulso a las 384.000 muestras en la prueba de 8 segundos con vuelta del búfer. Se probaron cuatro fallos de asignación y recuperación en una copia instrumentada.
+Two builds with Arm GNU 13.3, C++17 and ARMv8-A were identical. Loading, audio and controls were checked on Linux ARM64 under QEMU at 44.1 and 48 kHz. At 48 kHz checks covered all twelve modes, all six Tap settings in mode 2, Carry, Direct and manual timing. H4 returned the impulse at 384,000 samples in the eight-second buffer wrap test. An instrumented copy covered four allocation failures and recovery.
 
-El historial de posición añade unos 3 MiB por instancia a 48 kHz, además del audio. Falta medir CPU, memoria disponible, escucha y panel en la tarjeta real. La respuesta no se ha cotejado con grabaciones del pedal original.
+Position history adds about 3 MiB per instance at 48 kHz beyond audio storage. CPU use, available memory, sound and panel layout need hardware checks. Response has yet to be compared with original pedal recordings.
 
-Base de código [TTplugs/TTape202](https://github.com/TTplugs/TTape202/tree/27286610c52db0c4a108e3f8c1728dc90a017dcc).
+Base revision [TTplugs/TTape202](https://github.com/TTplugs/TTape202/tree/27286610c52db0c4a108e3f8c1728dc90a017dcc).
