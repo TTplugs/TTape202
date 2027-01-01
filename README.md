@@ -6,6 +6,14 @@ Four-head tape echo with tempo divisions, variable speed and control over echo t
 
 > Some echo times and timbres have changed. Check the timing of the repeats on a copy of your project.
 
+## S2400 CPU1
+
+**[Download TTape202 for ARM64](https://github.com/TTplugs/TTape202/releases/download/s2400-cpu1/TTape202-S2400-CPU1-ARM64.zip)**
+
+The tape processor reuses EQ gains, filter coefficients and head timing when their inputs stay unchanged.
+
+The ARM64 builds matched the previous release bit for bit in the audio tests at 44.1 and 48 kHz under QEMU. Actual CPU savings depend on the project and have not been measured on the S2400 DSP card.
+
 ## Build and install
 
 On ARM64 Linux, install GNU Make, GCC, G++, pkg-config and the LV2 development headers. Run the following command from a clean checkout.

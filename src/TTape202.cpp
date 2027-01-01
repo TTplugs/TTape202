@@ -331,21 +331,15 @@ static void read_head(Plugin* p, int h, double spacing, float* l, float* r) {
   *r += p->delay_r[i] + (p->delay_r[j] - p->delay_r[i]) * f;
 }
 
-static float eq_repeats(Plugin* p, float x, float bass, float treble, bool left) {
+static float eq_repeats(Plugin* p, float x, float low_gain, float high_gain, float alpha, bool left) {
   x = finite_or(x, 0.0f);
-  bass = clamp(bass, -1.0f, 1.0f);
-  treble = clamp(treble, -1.0f, 1.0f);
 
   float* lp = left ? &p->echo_lp_l : &p->echo_lp_r;
-  const float sr = sample_rate(p);
-  const float alpha = clamp(1.0f - finite_or(expf(-2.0f * kPi * 1200.0f / sr), 0.0f), 0.00001f, 0.99f);
   *lp += (x - *lp) * alpha;
   *lp = zap(clamp(*lp, -8.0f, 8.0f));
 
   const float low = *lp;
   const float high = x - *lp;
-  const float low_gain = db_to_gain(bass * 15.0f);
-  const float high_gain = db_to_gain(treble * 15.0f);
 
   return finite_or(low * low_gain + high * high_gain, 0.0f);
 }
@@ -644,11 +638,27 @@ static void run(LV2_Handle instance, uint32_t nframes) {
 
       targets[k] = kDiscreteParam[k] ? static_cast<float>(nearest_int(target)) : quantize_2(target);
   }
-  for (uint32_t i = 0; i < nframes; ++i) {
-    for (uint32_t k = 0; k < kParamCount; ++k) {
+  // LV2 controls are scalar per block. Keep smoothing sample-accurate until
+  // the original recurrence reaches a fixed point. No epsilon or snapping.
+  // Both channels share gains and corner frequencies.
+  const float eq_alpha = clamp(1.0f - finite_or(expf(-2.0f * kPi * 1200.0f / sr), 0.0f), 0.00001f, 0.99f);
+  float last_lo=0,last_hi=0,last_db=0,lo=1,hi=1,out_gain=1;
+  float last_repeat=-1, last_base=0, head1_time=0;
+  unsigned moving[kParamCount], active=0;
+  auto advance_control = [&](unsigned k) {
       if (!p->last_mode || kDiscreteParam[k] || k == P_REPEAT_RATE || k == P_SYNC_BPM)
         p->smooth[k] = targets[k];
       else p->smooth[k] += (targets[k] - p->smooth[k]) * smooth_step;
+  };
+  for (uint32_t i = 0; i < nframes; ++i) {
+    if (!i) {
+      for (unsigned j=0; j<kParamCount; ++j) {
+        const float before=p->smooth[j];
+        advance_control(j);
+        if (p->smooth[j]!=before) moving[active++]=j;
+      }
+    } else {
+      for (unsigned j=0; j<active; ++j) advance_control(moving[j]);
     }
     const int mode = nearest_int(p->smooth[P_MODE_SELECTOR]);
     float repeat_rate = clamp(p->smooth[P_REPEAT_RATE], 0.0f, 1.0f);
@@ -761,7 +771,11 @@ static void run(LV2_Handle instance, uint32_t nframes) {
       base_time = quarter * beat_mul * note_mul / tap_ref;
     } else {
       // Clockwise REPEAT RATE => faster tape => shorter echo spacing.
-      const float head1_time = max_base * finite_or(powf(min_base / max_base, repeat_rate), 1.0f);
+      if (repeat_rate!=last_repeat || max_base!=last_base) {
+        last_repeat=repeat_rate;
+        last_base=max_base;
+        head1_time=max_base * finite_or(powf(min_base / max_base, repeat_rate), 1.0f);
+      }
       base_time = head1_time;
     }
     base_time = clamp(base_time, min_base, max_base);
@@ -822,8 +836,10 @@ static void run(LV2_Handle instance, uint32_t nframes) {
       taps_r *= n;
     }
 
-    taps_l = eq_repeats(p, taps_l, bass, treble, true);
-    taps_r = eq_repeats(p, taps_r, bass, treble, false);
+    if (!i || bass!=last_lo) lo=db_to_gain((last_lo=bass)*15.f);
+    if (!i || treble!=last_hi) hi=db_to_gain((last_hi=treble)*15.f);
+    taps_l = eq_repeats(p, taps_l, lo, hi, eq_alpha, true);
+    taps_r = eq_repeats(p, taps_r, lo, hi, eq_alpha, false);
     // Record coloration is applied once per pass through the tape loop.
     const float width = clamp(p->smooth[P_STEREO_WIDTH], 0.0f, 1.0f);
     const float mid = (taps_l + taps_r) * 0.5f;
@@ -859,7 +875,7 @@ static void run(LV2_Handle instance, uint32_t nframes) {
     out_l = soft_clip(out_l);
     out_r = soft_clip(out_r);
 
-    const float out_gain = db_to_gain(p->smooth[P_OUTPUT_DB]);
+    if (!i || last_db!=p->smooth[P_OUTPUT_DB]) out_gain=db_to_gain(last_db=p->smooth[P_OUTPUT_DB]);
     out_l = clamp(finite_or(out_l * out_gain, 0.0f), -1.0f, 1.0f);
     out_r = clamp(finite_or(out_r * out_gain, 0.0f), -1.0f, 1.0f);
 
